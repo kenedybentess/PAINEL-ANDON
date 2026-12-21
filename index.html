@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Painel Andon & Banco de Peças</title>
+    <!-- Carregamento do Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+                    },
+                    animation: {
+                        'pulse-fast': 'pulse 0.8s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                        'flash-red': 'flashRed 1.2s infinite',
+                    },
+                    keyframes: {
+                        flashRed: {
+                            '0%, 100%': { backgroundColor: 'rgba(153, 27, 27, 0.95)', borderColor: '#ef4444', boxShadow: '0 0 25px rgba(239, 68, 68, 0.7)' },
+                            '50%': { backgroundColor: 'rgba(69, 10, 10, 0.95)', borderColor: '#7f1d1d', boxShadow: '0 0 5px rgba(239, 68, 68, 0.2)' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #090d16;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        .critical-card-glow {
+            animation: flashRed 1.2s infinite;
+        }
+        .critical-banner-glow {
+            animation: flashRed 1s infinite;
+        }
+        .tab-active {
+            background-color: #10b981;
+            color: #052e16;
+            border-color: #34d399;
+        }
+        .tab-inactive {
+            background-color: #1e293b;
+            color: #cbd5e1;
+            border-color: #334155;
+        }
+        .tab-inactive:hover {
+            background-color: #334155;
+            color: #ffffff;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans select-none">
+
+    <!-- Banner de Alerta Crítico (Oculto quando não há falta de material) -->
+    <div id="critical-banner" class="hidden w-full critical-banner-glow border-b-4 border-red-500 px-4 py-3 z-50 transition-all">
+        <div class="max-w-[1920px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+            <div class="flex items-center gap-3 text-white">
+                <svg class="w-8 h-8 animate-bounce shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/>
+                </svg>
+                <div>
+                    <h2 class="text-lg sm:text-xl font-extrabold tracking-wider uppercase leading-tight">
+                        ALERTA CRÍTICO: FALTA DE MATERIAL NA PRODUÇÃO!
+                    </h2>
+                    <p id="critical-banner-text" class="text-sm sm:text-base font-medium text-red-100">
+                        Verifique as estações em destaque imediatamente.
+                    </p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2">
+                <button id="btn-mute-banner" onclick="toggleMute()" class="px-5 py-2.5 bg-white text-red-900 hover:bg-red-50 font-extrabold rounded-lg shadow-lg flex items-center gap-2 transition active:scale-95 text-sm sm:text-base uppercase tracking-wide">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75 19.5 12m0 0 2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6 4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"/></svg>
+                    Silenciar Alarme
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cabeçalho Principal -->
+    <header class="bg-slate-900/95 border-b border-slate-800 px-4 sm:px-6 py-3.5 shadow-xl sticky top-0 z-40 backdrop-blur">
+        <div class="max-w-[1920px] mx-auto flex flex-col xl:flex-row items-center justify-between gap-4">
+            
+            <!-- Logo e Título -->
+            <div class="flex items-center gap-4 w-full xl:w-auto justify-between xl:justify-start">
+                <div class="flex items-center gap-3">
+                    <div class="bg-white rounded-xl px-3 py-1.5 flex items-center shadow-lg"><img src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1BST0ZJTEUAAQEAAAHIbGNtcwIQAABtbnRyUkdCIFhZWiAH4gADABQACQAOAB1hY3NwTVNGVAAAAABzYXdzY3RybAAAAAAAAAAAAAAAAAAA9tYAAQAAAADTLWhhbmSdkQA9QICwPUB0LIGepSKOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAlkZXNjAAAA8AAAABxjcHJ0AAABDAAAAAx3dHB0AAABGAAAABRyWFlaAAABLAAAABRnWFlaAAABQAAAABRiWFlaAAABVAAAABRyVFJDAAABaAAAAGBnVFJDAAABaAAAAGBiVFJDAAABaAAAAGBkZXNjAAAAAAAAAAV1UkdCAAAAAAAAAAAAAAAAdGV4dAAAAABDQzAAWFlaIAAAAAAAAPNUAAEAAAABFslYWVogAAAAAAAAb6AAADjyAAADj1hZWiAAAAAAAABilgAAt4kAABjaWFlaIAAAAAAAACSgAAAPhQAAtsRjdXJ2AAAAAAAAACoAAAB8APgBnAJ1A4MEyQZOCBIKGAxiDvQRzxT2GGocLiBDJKwpai5+M+s5sz/WRldNNlR2XBdkHWyGdVZ+jYgskjacq6eMstu+mcrH12Xkd/H5////2wBDAAYEBQUFBAYFBQUHBgYHCQ8KCQgICRMNDgsPFhMXFxYTFRUYGyMeGBohGhUVHikfISQlJygnGB0rLismLiMmJyb/2wBDAQYHBwkICRIKChImGRUZJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJib/wAARCACQAV4DASIAAhEBAxEB/8QAHAABAAMAAwEBAAAAAAAAAAAAAAYHCAMEBQEC/8QASxAAAQMCAgUGCAoHCAMBAAAAAQACAwQFBhEHEiExQTZRYXGBsRMiMnN0kaGzFBc0NVJyk5Sy0kJVYoKSwdEVFiMkM1NWwiai8OL/xAAbAQACAwEBAQAAAAAAAAAAAAAABgQFBwMCAf/EAD4RAAEDAgIFCQUGBgMBAAAAAAEAAgMEEQUGEiExUbETNEFhcYGRwdEUIjJy4SMzQ4Kh8BZCUlPC8RU1YpL/2gAMAwEAAhEDEQA/ANUoiIQiLrXOvo7ZRS11fUMp6eIZue7uHOegbSqSxrpEuF6dJR2tz6C3HYS05Syj9ojcOgdpKsqHDZq11mCw6T0f7VXiGKQUDbyG7jsA2/661Y+J9IFisTn07ZDX1rdhgpzmGnmc7cOraehVjfdJOJLkXMppm22A5jUph4+XS87c+rJQpE80mC0lMLkaTt59Niz+sx6sqSQHaLdw9dqu3QpUVFVZrlNVTyzymr2vleXOPiN4lWKq10F/MNx9L/6NVlJIxcAVsgG/yT9gxJoIid3miIiq1bIiIhCIiIQuOpkMVNLK3IuYwuGe7YFQlZpLxZU/6dXBSA8IIG/9tZXxX/IajzTu4rKY3BNuXaaGYSGVoda20X3pNzNVTwcmInlt73sbbl7FZibENYSai91zwd7RO5rfUCArs0Tuc/AtA57i5xfMSScyf8Vyz4tBaJeQdv8ArS+9crDMMbI6NoYAPeGzsKrctSySVri9xPunaesKYIiJCWiIiIhCIiIQiIiEIiIhCIiIQqg0m47rWXGayWSodTR051KiojOT3P4taf0QNxI25g8N9ZCrqxUfCRVTCf8A3fCHW9e9c16ZLHea9lRn4ZtTIJM/paxz9q6a1eipIaeFrGDo1neser62epnc+QnbqG5Wxovx1W1FfHYr1OagTbKapkPjh2XkOP6WfAnbns257LaWX8MMlfiS0tgz8KayHVy4HXG1agSXmCligna6MW0hrCect1ctRTObKb6J1Hq+iIiJcTQiIiEIiIhCIiIQiIiEIupdbhSWq3zXCumEVPC3Wc4+wDnJOwBdtUFpOxY7EF0NHSSZ2ykcRHkdkr9xf1bwOjbxVnhtA6um0NjRtP76SqrFMRbQQaZ1uOwdfoF5mNMVV2J7h4SUmKjiJ8BTA7GjnPO48/qUdRdy0Wytu9wioLfCZp5TsA3AcSTwA51pjGRU0Wi33WhZTJJNVTaTruc5dRjHyPbHG0ve4hrWtGZJO4AKw8MaL7pcGsqbxL/ZsDtoiA1pnDpG5vbmehWFgnBNuw1C2ZwbVXJw8epcPI6GDgOnefYJYk+vzC4kspdQ3+gTth2WmNAkq9Z/p6O89P72rycNYetuHKJ1JbWSBj3a73SPLnPdllmeA3cAF6yISACScgOKU5JHyOL3m5KcY42RMDGCwCIunJdLZG7VkuNKx3M6ZoPeuxBUU9Q3WgnjlHOx4d3L4WOAuQvQe0mwK5ERF5XpEREIXBX/ACGo807uKymNwWrK/wCQ1HmndxWUxuCdcsfDL3eaRM2bYfzeS+rQWiXkHb/rS+9cs+rQWiXkHb/rS+9cpeZOaN+YcCoWVueu+U8QpgiIs/WkIiIhCIvjnNa0uc4NaN5JyyXTfdrVG7Vfc6Rh5nTtH816a1ztguvJc1u0ruouGnq6Wp+T1MU3m3h3cuZfCCNRX0EHWEREXxfUREQhVppH0fz3arfebIGGqkA8PTOdqiQgZazSdgO7MHIHfv31oMI4nNR8HFhrtfPLMwkN/i8n2rSyJgpMeqKeMRkBwGy6W6zL1LVSmW5aTtt0quNG+AZbLUtvF4LDXBpEMDDrCHMZEk7i7LMbNg2789ljoiqaqqlq5DLKdauaSjio4hFENXHrKIiKKpaIiIQiIvzI9kbS+R7WNG8uOQQhfpF0xdbWXaguVIXc3h25967bXNc0Oa4OadxBzzXotc3aF5Dmu2FfURF5XpQbS3iA2jD/AMBppNWruOcYIO1sY8s+0DtPMqGUo0lXc3jF1bI12cNK74NF1MJBPa7WPaFF1p2EUgpaVoPxO1nv9Fk+N1pq6txB91uod3qV+4YpJ5o4IWOklkcGMY0ZlzicgAtDYAwpDhm1ASBr7jOA6olHDmYOge07egQPQth9tVXTX+pZrR0h8HTg8ZCNruwEfxdCuVL2YMQLn+ysOobes7u7j2Jmy3hoZH7XINZ2dQ39/DtRcFfWUtvpJKytqGU9PEM3ySHIBfa2qp6Kkmq6qVsUELC+R7twAWeMcYsrMT3AuJdDQROPwenz3ftO53H2bhxJqMNw19dJuaNp8h1q6xXFI8PjudbjsHmepS3FGlWoke+nw7AIYxs+Fztzcelrdw7c+oKu7nd7pdHl9xuFRVZnPKWQlo6huHYuiuakpamsnbT0dPLUzO3RxML3HsC0Gnoaakb9m0Dr6fFZtU4hV1rvtHE36Bs8FwZDmX7ie+GRssT3RyNObXsORHUQpPFo/wAYSsD22V4B+nNG0+ouzXlXfD17s41rlbJ6Zn+4W5s6tYZj2rqyqp5DoNeCd1wuD6OqibpujcBvsQvbw/pCxHaHtbJVG40wO2KqJccuh/lD2joVxYRxbasTU5NI8xVTBnLSyEa7ekc46R0Z5LNy56CsqrfWw1tFO6CphdrMkbvB/mOBHFVlfg1PVNJYNF+8eY/ZVth2O1NI4NkOkzcdvcfLYtVovAwTiODE1lZWsDY6hh8HURD9B/R0HePVwK99Z1LE+F5jeLELTYZWTRiSM3BXBX/IajzTu4rKY3Basr/kNR5p3cVlMbgnHLHwy93mknNm2H83kvq0Fol5B2/60vvXLPq0Fol5B2/60vvXKXmTmjfmHAqFlbnrvlPEKYIi8+/XajsdqnuVa8iKEeSPKe7g0dJKQWMc9wa0XJWjPe1jS5xsAv1ervb7LQurblUsp4W7BnvceZo3k9AVRYk0p3Src6GyRC3wbhLIA+Vw9rW+3rUPxRiCvxHc3Vtc/IDMRQtPixN5h/M8V5Cf8PwKGFofONJ36D1Wc4lmGadxZTHRZv6T6LtV9xr7jJ4SvrairdnmDNIX5dWe5dTIcy+rs01vr6pmvTUNTOz6UUTnD1gJi92MW2BLHvyuvrJ8V1mktcHNOTgcwRvCkllxtiW0Ob4C5yTxA7Yao+FaejbtA6iF4FTTVFK4MqaeWBx3CVhafauJc5Iop22eA4eK6RzTU7rxuLT4KxKvSzf5BlTUVDTjLeWuec/WB7F4dZj7FtVmHXiSJp/RhjazLtAz9qi6KNHhtHH8MY8L8VKkxWtl+KU+NuC0/heWSbDNommkdLLJRQue95zc4lgJJJ3lemvJwjyUsvoEHu2r1ll8+qV3aVrVObwsJ3DgqW0t3i70OLBBRXWtpYvgzHeDgqHsbnm7bkDkoX/eTEX/ACC6ffJPzKTaaOWQ9Ej73KCLScNhjNHGS0bB0LLcVnlbXSgONrnpKs3RBd7tX4qmhrrrW1cQo3uEc9Q97QdZm3InftKuVUZoS5XzehSfjYrzSfj7WtrLNFtQTvl17n0ILjc3KHcsxDEmI8h/5BdPvkn9Vp07lkxvkjqVjlqNj+V0hf4fNVeapHx8joEj4tncvW/vJiP/AJBdPvkn9VcOBsRQUOj+C63+5Pd/iyN8JPIZJHnWOTRnmSehUSuR880kUUL5Xuihz8GxziQzM5nIcMymGtw2KrYGfCL3Nhr6UtUGKy0cjpDdxtYXOq+rWrAxLpRuta98NljFuptwkcA6Vw7m9mfWoFW1lZXS+Frauaqk+nNIXn1lcC/cUM02ZiifJlv1Gk5epSaekp6VtomgdfT4qLU1tTWOvK4nq6PBceQ5l3bZdblapfC26unpHZ5nwTyAesbj2rpkEEgjIjYQeCKS5rXizhcKI17mO0mmxVw4G0l/C5o7biLwcUr8mx1jRqtceZ43A9I2dAVorJqvfRFiCS72F9DVSGSqt5DNZ290Z8knpGRHYOdJON4SyFvtEAsOkeYT7gGMyTu9mnNz0Hf1FSU4Zw4SScP2wk8fgkf9F8/uzhv/AI/bPucf9F66JY9om/rPiU2ezQ/0DwC4aOkpaGAU9FTQ00LSSI4WBjRnv2DYuZEXIkk3K7AACwVT6bb85vwfD1O/JrgJ6nLjt8RvsJ/hVSr2cZVzrliq61hOsH1DmtP7LfFb7AF4y1TDaYU1Kxg22ue0rIMVqjVVb5DsvYdg/d17GFLDVYjvMVtpjqAjXllIzEbBvd07wAOchaHw/YrZYKFtHbacRN/Tedr5DzuPE+wcMlWGim94asFrq5blcWQV1TLtaY3uIjaPFGwEby4+pTn4wMIfrln2Mn5UrY2+sqZjExjtAbgdZ3+ib8BZRUsAle9vKO3kXA3eqlK/MkbJY3Rysa+N4LXNcMwQeBCjHxgYQ/XLPsZPyp8YGEP1yz7GT8qX/Yav+27wKZPb6P8Aut/+h6qudKeDIrJI272uPUoJn6skI3QvO7L9k+w7OIArxXpinF+D7vhy424XaN754HCMGGTywM2nyfpAKi0/4NNUSU+jUAhzdWsEXHes3xyCmjqdOmcC12vUQbHuU00S3l1rxXFSvflT3AeAeCdmtvYevPZ+8VfyylSVD6Sqhqov9SCRsjetpzHctWMcHsa9pzDhmEv5lgDZmSj+YcP9plytUF8D4T/KdXf9QuGv+Q1HmndxWUxuC1ZX/IajzTu4rKY3BSssfDL3eaiZs2w/m8l9WgtEvIO3/Wl965Z9WgtEvIO3/Wl965S8yc0b8w4FQsrc9d8p4hTBUdpjvzrhfhaIX/5W3+UAdjpSNp7Acug63OrrrahlJRz1cv8ApwRukd1AZnuWV6qolqqqaqndrSzvdI887icz7SqnLlMHzOmd/Ls7T9OKuc0VRjgbA3+bb2D68FxruWi21l3uMNvoIvC1EzsmjcBzkngBvXTV0aE7KyntE98lYDPVuMUTuaNp25dbgc/qhNeI1go6cy9OwdqTsLoTXVIi6Np7P3qXtYUwBZbHCySohZcK/e6eZuYaf2GnYOvf0qYAADIbAiLMZ6iWofpyuuVrMFPFTs0ImgBfmWOOVhjlY2Rjt7XDMHsVd6SMG4fjw/W3ekom0dVTsDx8H8RjtoGRbu48MirGUa0kch7v5kfiCk4fNJHUsDHEXI4qLiMEUtM/TaDYG3gs5IiLVVjq05hHkpZfQIPdtXrLycI8lLL6BB7tq9ZZBP8Aeu7TxW2U33LOwcFRGmjlkPRI+9yginemjlkPRI+9ygi0/DOZRdgWT4vz+XtKn+hLlfN6FJ+NivNUZoS5XzehSfjYrzSXmHnvcE9Za5gO0odyyY3yR1LWZ3LJjfJHUrLLH4v5fNVebPwfzf4r6vWw1h+5Yir/AIHbog7VyMkr9jIhzuP8t5Xkq+dDbGNwXG5rGtc+okLiBtcc8tvYAr7Fa11HTmRgub2S7g9CyuqeTebAC5XNhvR1h+0RtfVQC51eW2SpbmwH9lm4duZ6VMo2MjYGRsaxjdga0ZAL6izaepmqHaUriStTgpoaZuhC0ALysQYftN/pXQXKkZISMmzAZSR9LXbx3c+azriWzz2G91VrqHa7oXeLIBkHtIza7tB7DmFp9UnpxgDMSUU43y0gaf3Xu/qmHL1XI2fkCfdI2dYSzmajjdT+0Ae8CNe8FVyplosuwtN+qZXnOOSlLS3gTrtyPf61DV+4ZXwuLozkSMk61MInidEdhSJSTmmnbKOhavREWQraURxyaTzBEQhZNLi4lzjmTtJRdi5UxorjV0bt9PM+I5/suI/kuutkaQQCFhzgWuIO1EVkaNsI4fxNZ55q11SKynm1HtjlAGqQC05ZdY7FLvirwx9Ku+2H5VSz43S08hife46lfU+AVdTE2WMix6/oqJRXt8VeGPpV32w/KnxV4Y+lXfbD8q4/xDRdfgu/8M13/nx+iolFe3xV4Y+lXfbD8qfFXhj6Vd9sPyo/iGi6/BH8M13/AJ8foqIO4rVduzFvpQd/gmZ+oKFHRXhgjy677YflU8a0NaGtGQAyAS9jWJQ1oYIr6r7e5MuBYXPQGQzW961rdV1w1/yGo807uKymNwWrK/5DUead3FZTG4Kyyx8Mvd5qrzZth/N5L6tBaJeQdv8ArS+9cs+rQWiXkHb/AK0vvXKXmTmjfmHAqFlbnrvlPEL08dPMeDby4bzSSN9Yy/ms1LTWMoHVOE7xCwZudRy6oHEhpIHsWZVxyyRyDx1+S75rB5eM9Xmi0ngCJsWC7O1gyBpmu7XbT7Ss2LQuiuubXYJoQHAvptaB4HAtOz/1LT2rpmRpNM0jYD5Fc8rOaKp7TtLfMKWoiJBWioo1pI5D3fzI/EFJVGtJHIe7+ZH4gpdFzmP5hxUSt5tJ8p4LOSIi1pYutOYR5KWX0CD3bV6y8nCPJSy+gQe7avWWQT/eu7TxW2U33LOwcFRGmjlkPRI+9yginemjlkPRI+9ygi0/DOZRdgWT4vz+XtKn+hLlfN6FJ+NivNUZoS5XzehSfjYrzSXmHnvcE9Za5gO0odyyY3yR1LWZ3LJjfJHUrLLH4v5fNVebPwfzf4r6r70OciYfPy96oRX3oc5Ew+fl71PzFzMfMOBVdlfnp+U8QpuiIs9WlIqa06/PFs9Hd+JXKqa06/PFr9Hd+JXuA8+b2Hgl/MP/AF7+7iFWSIi0hZYtZIiLGluaIiIQqD0u2h1txZJVtblBcG+GaQNmuNjx155H95QlaQx3hyPEtikpBqsq4j4SmkdwfluPQdx7DwWdKunnpKmWlqonQzxOLHxuGRaRwWkYJWtqaYMJ95uo9nQVl2P0DqWqMgHuv1jt6QpDo+xKcNXwTy6zqKoHg6lrdpy4OA5wfYTzrQ9LUQVdPHU00rJoZWhzJGHMOB4grKS9/C+Lb1hx5FDOH0zjm6mmzdGTzgcD0jLpzXLFsH9sPKxGz+P1XbBsb9iHIzC7OH0Wk0VZW7S7bXsAuNqqoH8TA5sjfaWleg/SphhrNYMrnn6IhGftdklB2E1rTYxninVmMUDxcSjhxU9Q7BmVVly0vUwaRbLPLI47nVMgYB2Nzz9YUCxDjPEF+a6KsrfBUzt9NTjUYeg8XdpKmU+AVcp98aI6/QfRQanMdFCPszpnq9T5XV922/2q6XKqt9vqW1MlK0OlfHtYMyRkHcTs4L1VT2gj5wu/mo+9yuFQMSpW0lSYWG4FuCssMq31lK2d4sTfiQuCv+Q1HmndxWUxuC1ZX/IajzTu4rKY3BMmWPhl7vNK2bNsP5vJfVoLRLyDt/1pfeuWfVoLRLyDt/1pfeuUvMnNG/MOBULK3PXfKeIUvc0OaWuALSMiDxWX8RWx9nvlbbJAR8HlLWk8W72ntaQe1ahVaaYsLvrqVt/oY9aelZq1LGja6Ibdb93bn0HoVDgNYKeoMbzqfq7+j0TFmKhdU0wkYLuZr7un1VMKbaLcUx4fur6Wuk1bfW5B7juieNzurgew8FCUT5U07KmJ0UmwrO6WpkpZmzR7QtYtc17Q5rg5rhmCDmCF9Wd8LY6vmHo200UjauiG6nnzIb9U729W7oU5ptL1vdGDVWepjfxEUjXj1nJIFRgNZE6zBpDePRaRTZhopm3e7RO4+qs9RrSRyHu/mR+IKG1+l6MNLbfZXFxGx9RMAB+6Ac/WFAsSYtvmITq3Cryp88xTQjUjHZx7SVIoMDq+WbJINEAg+HYo2IY/RiF0cZ0iQRq2a+s+S8FERPyzdacwjyUsvoEHu2r1l5OEeSll9Ag921essgn+9d2nitspvuWdg4KiNNHLIeiR97lBFO9NHLIeiR97lBFp+Gcyi7Asnxfn8vaVP9CXK+b0KT8bFeaozQlyvm9Ck/GxXmkvMPPe4J6y1zAdpQ7lkxvkjqWszuWTG+SOpWWWPxfy+aq82fg/m/xX1X3oc5Ew+fl71QivvQ5yJh8/L3qfmLmY+YcCq7K/PT8p4hTdERZ6tKRU1p1+eLX6O78SuVU1p1+eLX6O78SvcB583sPBL+Yf+vf3cQqyREWkLLFrJERY0tzRERCEUQx1gijxNH8Jhc2lubG5Mny8WQcGvHN07x07lL0XeCeSnkEkRsQuFRTxVMZjlFwVl++2O62Kq+D3OkfASfEfvY/pa7ce9eatW1VNT1cDqeqgjqIXjJ0crA5p6wVDLroxwxWuL4I57e8nP/LyeKT1OBy7Mk5UuZI3C1Q2x3jWPXikarytK03pnXG46j47D+ioVFbM+h8axNPf8m8GyUuZ9Yd/JcbND8xPj39gHRSk/wDdWYxugIvyn6H0VScAxEG3J/qPVVUiuqh0SWaIg1txrKkjgzVjafYT7VLrNhbD9mIfb7XDHK3dK4a7x+87MjsUSbMVKwfZguPgP19FNgyxVvP2pDR4n9PVQnQvZbpb3V9dXUUtNBUxsbEZRqudkTmdU7cto2kbeCtBESTWVTquczOFiU+UNI2jgbA03A/2uCv+Q1HmndxWUxuC1hURmWCWIHIvYW582YVRjQ/U5fP0X3Y/mV7gNdT0ok5Z1r2tt69yX8xUFTWGPkG3te+sdW9VYtBaJeQdv+tL71yiHxP1P6+i+7H8ysbB9lfh/D9Pan1AqHQl58I1uqDrOLt2Z51JxvEaWppgyF9zcHYdx3hRcAwyrpKpz5mWGiRtG8bivZQ7RkURJyd1UWPtG0jZJbphyLXjdm6ShbvaeJj5x+z6uAFVyMfHI6ORjmPYS1zXDIgjeCFrFeNfcMWK+7blb45ZcshM3xJBzeMNuXQdiaqDMD4WiOoGkN/T9UoYjltk7jJTHRJ6Oj6LMyK5K7RFbnuJobvU045po2y5erVXSboefreNiFuXRR//ALTC3HaAi5fbuPolp2XsRabBl+8eqqhcsNPUTsmkhgkkZA3XlcxpIY3PLMngM1dds0U4fp3B9bUVVcRvYXCNh/h2+1eljqht9p0e3WnoaWKkgEbQGRNDQSXtG3nO7aozsfgdI2KEEkkC+waz4qU3Lk7InSzuDQ0E22nUPBZ9RETGlZacwjyUsvoEHu2r1l5eFGluFrO0720MAP2bV6iyCf713aeK2yn1Qs7BwVEaaOWQ9Ej73KCK88b6P5sS3v8AtJl0ZSt8C2PwboS7cTtzzHOo/wDE/U/r6L7sfzJ7oMWooqWNj32IA6D6LPsRwaumq5JI47gnVrHqvL0Jcr5vQpPxsV5qBYFwDNhi8vuMlzZVNdA6LUbCWZZlpzzzP0VPUr4zURVNVykRuLBNmB0stLSCOYWNz+9SHcsmN8kdS1mqgGh+pAA/t6L7sfzKdgNbT0vKcs617W29F9yr8xUFTWclyDb2vfWOm29VYr70OciYfPy96i/xP1P6+i+7H8ysLBVifhyxMtklS2pc2Rz/AAjWau857sypmNYjS1NMGRPubjoPX1KHgOGVdJVGSZlhYjaN43Fe6iIkxPCKmtOvzxa/R3fiVyqE4+wTLiqtpamO4spBBEWFroi/PM557wrbCJ46erbJKbAX4KnxmnlqaJ0UQu424qg0Vp/E/U/r6L7sfzJ8T9T+vovux/Mnj/mqD+5+h9Egf8DiP9v9R6q30RFmK1dEREIRERCEREQhEREIRERCEREQhEREIRERCEREQhEREIRF8e9rGlz3BrRxJyC61RcrdTMMlTX00DBvdJM1oHaSvQaXbAvJcG6yV2lW2my8x09mgssbwZ6t4kkbxEbTmM+twGX1Su7iXSZZLbE+O1uFzq9zfB5iJp5y7j2Z9YVK3e5Vl3uE1wr5jLUTHNx4AcABwATTg2EymYTzCzRrF9pKUsdxiFsDqeF2k52o22AdOvf0Lpr9wQyVE8dPE3WklcGMHOScgF+FN9EljddMTsrZGZ0tuylcSNhk/QHXn437qcqqdtPC6V3QEi0lO6pnZC3pP+1e9LC2npoqdnkxMDB1AZLkRFkZNzcraALCwRERfF9RERCEREQhEREIRERCEREQhEREIRERCEREQhEREIRERCEREQhEREIRERCEREQhEREIRERCEREQhRLSvyBunXD71izzkOZaG0rAnAVzAGZzh96xZ9jillOUUT5DzNaSn/LZtSO+Y8As4zQCa1tv6RxK/CL2KHDGIq54bS2Wtdnuc6Esb/E7Ie1TXD+ievnc2W+VbKSLeYYCHyHo1vJH/srifEKWnF5Hjs2nwVJT4ZV1JtHGe3YPEqB2Cy3C/XFlBboTJI7a5x2Njbxc48B/8MytF4WsVJh2zxW6k8bLxpZSMjK873H/AO2ABc1ks1tsdEKO2UrKeLe4ja5553E7SV6CRMUxZ1adBoswfr2rQsIwZlANNxu89PQOoeqIiKjTAiIiEIiIhCIiIQiIiEIiIhCIiIQiIiEL/9k=" alt="Elgin" class="h-9 w-auto object-contain"></div>
+                    <div>
+                        <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-white flex items-center gap-2">
+                            PAINEL ANDON <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-800 text-emerald-400 border border-slate-700">MATERIAIS & PEÇAS</span>
+                        </h1>
+                        <p class="text-xs text-slate-400 font-medium">Monitoramento de Abastecimento e Almoxarifado <span id="sync-badge" class="ml-2 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-amber-300 font-bold">● Conectando Firebase...</span></p>
+                    </div>
+                </div>
+                <!-- Relógio Mobile -->
+                <div class="xl:hidden font-mono text-lg font-bold text-emerald-400 bg-slate-950 px-3 py-1 rounded-lg border border-slate-800" id="clock-mobile">
+                    00:00:00
+                </div>
+            </div>
+
+            <!-- Navegação por Abas -->
+            <nav class="flex items-center gap-2 bg-slate-950 p-1.5 rounded-xl border border-slate-800 w-full sm:w-auto justify-center">
+                <button id="tab-btn-andon" onclick="switchTab('andon')" class="tab-active flex-1 sm:flex-initial px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border transition flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z"/></svg>
+                    <span>Painel Andon</span>
+                    <span id="badge-andon-critical" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-red-600 text-white font-mono">0</span>
+                </button>
+                <button id="tab-btn-parts" onclick="switchTab('parts')" class="tab-inactive flex-1 sm:flex-initial px-4 py-2 rounded-lg font-extrabold text-xs sm:text-sm uppercase tracking-wider border transition flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/></svg>
+                    <span>Banco de Peças</span>
+                    <span id="badge-parts-zero" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-red-600 text-white font-mono">0</span>
+                </button>
+            </nav>
+
+            <!-- Controles de Áudio e Ferramentas -->
+            <div class="flex flex-wrap items-center justify-center xl:justify-end gap-2 w-full xl:w-auto">
+                
+                <!-- Botão Ativar/Desativar Som -->
+                <button id="btn-audio-toggle" onclick="toggleAudioSystem()" class="px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-2 transition shadow-md border bg-amber-600/20 border-amber-500 text-amber-300 hover:bg-amber-600/30 active:scale-95">
+                    <svg id="icon-audio-toggle" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75 19.5 12m0 0 2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6 4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z"/></svg>
+                    <span id="text-audio-toggle">ATIVAR SOM</span>
+                </button>
+
+                <!-- Botão Testar Alarme -->
+                <button onclick="testAlarm()" class="px-3 py-2 rounded-lg font-semibold text-xs sm:text-sm flex items-center gap-1.5 transition bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 active:scale-95" title="Testar sirene industrial">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"/></svg>
+                    <span class="hidden sm:inline">Testar</span>
+                </button>
+
+                <!-- Botão Silenciar (quando houver alerta ativo) -->
+                <button id="btn-mute-header" onclick="toggleMute()" class="hidden px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-1.5 transition bg-red-600 hover:bg-red-500 text-white border border-red-400 shadow-lg shadow-red-900/50 active:scale-95">
+                    <span id="text-mute-header">SILENCIAR</span>
+                </button>
+
+                <!-- Botão Nova Linha -->
+                <button onclick="openLineModal()" class="px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-1.5 transition bg-blue-600 hover:bg-blue-500 text-white border border-blue-400/50 shadow-md active:scale-95">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+                    <span>Nova Linha</span>
+                </button>
+
+                <!-- Botão Tela Cheia -->
+                <button onclick="toggleFullScreen()" class="px-3 py-2 rounded-lg font-semibold text-xs sm:text-sm flex items-center transition bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 active:scale-95" title="Modo Tela Cheia para TV">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/></svg>
+                </button>
+
+                <!-- Relógio Digital Desktop -->
+                <div class="hidden xl:flex flex-col items-end pl-3 border-l border-slate-700">
+                    <div class="font-mono text-2xl font-extrabold text-emerald-400 leading-none tracking-wider" id="clock-desktop">00:00:00</div>
+                    <div class="text-[11px] text-slate-400 font-medium mt-1" id="date-desktop">--/--/----</div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="flex-1 max-w-[1920px] w-full mx-auto p-4 sm:p-6 flex flex-col gap-6">
+
+        <!-- ===================================================== -->
+        <!-- ABA 1: PAINEL ANDON                                   -->
+        <!-- ===================================================== -->
+        <div id="view-andon" class="flex flex-col gap-6">
+            
+            <!-- KPIs / Resumo Rápido -->
+            <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-slate-400 uppercase tracking-wider">Total de Linhas</p>
+                        <p id="kpi-total" class="text-3xl sm:text-4xl font-mono font-extrabold text-white mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-slate-800 flex items-center justify-center text-slate-300">
+                        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6.429 9.75 2.25 12l4.179 2.25m0-4.5 5.571 3 5.571-3m-11.142 0L2.25 7.5 12 2.25l9.75 5.25-4.179 2.25m0 0L21.75 12l-4.179 2.25m0 0 4.179 2.25L12 21.75 2.25 16.5l4.179-2.25m11.142 0-5.571 3-5.571-3"/></svg>
+                    </div>
+                </div>
+
+                <div class="bg-emerald-950/30 border border-emerald-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-emerald-400 uppercase tracking-wider">Normal / OK</p>
+                        <p id="kpi-ok" class="text-3xl sm:text-4xl font-mono font-extrabold text-emerald-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
+                        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
+                    </div>
+                </div>
+
+                <div class="bg-amber-950/30 border border-amber-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-amber-400 uppercase tracking-wider">Estoque Baixo</p>
+                        <p id="kpi-low" class="text-3xl sm:text-4xl font-mono font-extrabold text-amber-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400">
+                        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>
+                    </div>
+                </div>
+
+                <div id="kpi-critical-card" class="bg-red-950/30 border border-red-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg transition-all">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-red-400 uppercase tracking-wider">Falta de Material</p>
+                        <p id="kpi-critical" class="text-3xl sm:text-4xl font-mono font-extrabold text-red-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400">
+                        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.857 17.082a23.848 23.848 0 0 0 5.454-1.31A8.967 8.967 0 0 1 18 9.75V9A6 6 0 0 0 6 9v.75a8.967 8.967 0 0 1-2.312 6.022c1.733.64 3.56 1.085 5.455 1.31m5.714 0a24.255 24.255 0 0 1-5.714 0m5.714 0a3 3 0 1 1-5.714 0"/></svg>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Grade de Linhas de Produção -->
+            <section>
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 px-1">
+                    <h2 class="text-base sm:text-lg font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Estações de Produção
+                    </h2>
+                    <span class="text-xs text-slate-400">Ao clicar em <strong class="text-red-400">Falta</strong>, você pode selecionar a peça exata do Banco de Peças</span>
+                </div>
+                
+                <div id="stations-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
+                    <!-- Cards renderizados via JS -->
+                </div>
+            </section>
+
+            <!-- Histórico / Log de Ocorrências -->
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden flex flex-col mt-2">
+                <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
+                    <h2 class="text-base sm:text-lg font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
+                        Histórico de Ocorrências
+                    </h2>
+                    <button onclick="clearLogs()" class="text-xs font-semibold text-slate-400 hover:text-red-400 transition flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-800/80">
+                        Limpar Log
+                    </button>
+                </div>
+                <div class="overflow-x-auto max-h-72 overflow-y-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="bg-slate-950/80 sticky top-0 text-xs uppercase text-slate-400 font-bold tracking-wider">
+                            <tr>
+                                <th class="px-5 py-3 border-b border-slate-800">Início</th>
+                                <th class="px-5 py-3 border-b border-slate-800">Término</th>
+                                <th class="px-5 py-3 border-b border-slate-800">Linha / Estação</th>
+                                <th class="px-5 py-3 border-b border-slate-800">Peça / Material</th>
+                                <th class="px-5 py-3 border-b border-slate-800">Evento</th>
+                                <th class="px-5 py-3 border-b border-slate-800 text-right">Tempo Parado</th>
+                            </tr>
+                        </thead>
+                        <tbody id="log-table-body" class="divide-y divide-slate-800/60 text-sm">
+                            <!-- Logs inseridos via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+
+        <!-- ===================================================== -->
+        <!-- ABA 2: BANCO DE PEÇAS / MATERIAIS                     -->
+        <!-- ===================================================== -->
+        <div id="view-parts" class="hidden flex-col gap-6">
+            
+            <!-- KPIs do Banco de Peças -->
+            <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-slate-400 uppercase tracking-wider">Total de SKUs</p>
+                        <p id="parts-kpi-total" class="text-3xl sm:text-4xl font-mono font-extrabold text-white mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 rounded-xl bg-slate-800 flex items-center justify-center text-blue-400 font-mono font-bold text-sm">SKU</div>
+                </div>
+                <div class="bg-emerald-950/30 border border-emerald-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-emerald-400 uppercase tracking-wider">Estoque Normal</p>
+                        <p id="parts-kpi-ok" class="text-3xl sm:text-4xl font-mono font-extrabold text-emerald-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400 font-bold text-xs">OK</div>
+                </div>
+                <div class="bg-amber-950/30 border border-amber-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-amber-400 uppercase tracking-wider">Estoque Baixo</p>
+                        <p id="parts-kpi-low" class="text-3xl sm:text-4xl font-mono font-extrabold text-amber-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 rounded-xl bg-amber-500/20 flex items-center justify-center text-amber-400 font-bold text-xs">BAIXO</div>
+                </div>
+                <div class="bg-red-950/30 border border-red-500/40 rounded-2xl p-4 sm:p-5 flex items-center justify-between shadow-lg">
+                    <div>
+                        <p class="text-xs sm:text-sm font-bold text-red-400 uppercase tracking-wider">Em Falta (Qtd 0)</p>
+                        <p id="parts-kpi-zero" class="text-3xl sm:text-4xl font-mono font-extrabold text-red-400 mt-1">0</p>
+                    </div>
+                    <div class="w-12 h-12 rounded-xl bg-red-500/20 flex items-center justify-center text-red-400 font-bold text-xs">ZERO</div>
+                </div>
+            </section>
+
+            <!-- Barra de Ferramentas do Banco de Peças -->
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-lg flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+                <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-1">
+                    <!-- Busca em Tempo Real -->
+                    <div class="relative flex-1 max-w-md">
+                        <svg class="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/></svg>
+                        <input type="text" id="parts-search" oninput="renderParts()" placeholder="Buscar por código, nome ou localização..." class="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500">
+                    </div>
+
+                    <!-- Filtro por Categoria -->
+                    <select id="parts-filter-category" onchange="renderParts()" class="px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                        <option value="ALL">Todas as Categorias</option>
+                        <option value="Mecânica">Mecânica</option>
+                        <option value="Elétrica">Elétrica</option>
+                        <option value="Eletrônica">Eletrônica</option>
+                        <option value="Fixação">Fixação</option>
+                        <option value="Embalagem">Embalagem</option>
+                    </select>
+
+                    <!-- Filtro por Status -->
+                    <select id="parts-filter-status" onchange="renderParts()" class="px-3 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-sm text-slate-200 focus:outline-none focus:border-emerald-500">
+                        <option value="ALL">Todos os Status</option>
+                        <option value="ok">Normal (OK)</option>
+                        <option value="low">Estoque Baixo</option>
+                        <option value="zero">Em Falta (0)</option>
+                    </select>
+                </div>
+
+                <!-- Ações do Banco -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <button onclick="openPartModal()" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-lg shadow transition active:scale-95 flex items-center gap-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+                        Nova Peça
+                    </button>
+                    <button onclick="document.getElementById('import-parts-input').click()" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm rounded-lg shadow transition active:scale-95 flex items-center gap-1.5" title="Importar Lista Técnica: Nº componente | Texto breve objeto | Qtd.">⬆ Importar Lista Técnica</button>
+                        <input type="file" id="import-parts-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="importPartsFile(event)">
+                        <button onclick="exportPartsCSV()" class="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-sm rounded-lg transition active:scale-95 flex items-center gap-1.5" title="Exportar tabela para CSV/Excel">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+                        Exportar CSV
+                    </button>
+                    <button onclick="restoreDefaultParts()" class="px-3.5 py-2.5 bg-slate-800 hover:bg-amber-900/50 text-amber-300 border border-slate-700 hover:border-amber-500/50 font-semibold text-sm rounded-lg transition active:scale-95" title="Restaurar dados iniciais de demonstração">
+                        Restaurar Padrão
+                    </button>
+                </div>
+            </section>
+
+            <!-- Tabela do Banco de Peças -->
+            <section class="bg-slate-900 border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="bg-slate-950/90 text-xs uppercase text-slate-400 font-bold tracking-wider">
+                            <tr>
+                                <th class="px-4 py-3.5 border-b border-slate-800">Status</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800">Código (SKU)</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800">Nome / Descrição</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800">Categoria</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800">Localização</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800 text-center">Estoque Atual</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800 text-center">Mínimo</th>
+                                <th class="px-4 py-3.5 border-b border-slate-800 text-right">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="parts-table-body" class="divide-y divide-slate-800/70 text-sm">
+                            <!-- Linhas geradas via JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <!-- ===================================================== -->
+    <!-- MODAL 1: SELECIONAR PEÇA EM FALTA (INTEGRAÇÃO ANDON)  -->
+    <!-- ===================================================== -->
+    <div id="select-part-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border-2 border-red-500/70 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-red-950/50">
+                <div>
+                    <h3 class="text-lg font-extrabold text-white flex items-center gap-2 uppercase tracking-wide">
+                        Acionar Falta de Material
+                    </h3>
+                    <p id="select-part-line-label" class="text-xs text-red-200 font-semibold mt-0.5">Linha selecionada</p>
+                </div>
+                <button onclick="closeSelectPartModal()" class="text-slate-400 hover:text-white text-2xl leading-none px-2">&times;</button>
+            </div>
+            <div class="p-4 border-b border-slate-800 bg-slate-950/50">
+                <input type="text" id="select-part-search" oninput="renderSelectPartList()" placeholder="Filtrar peça por código ou nome..." class="w-full px-4 py-2.5 bg-slate-900 border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-red-500">
+            </div>
+            <div id="select-part-list" class="p-4 overflow-y-auto space-y-2 flex-1">
+                <!-- Opções de peças renderizadas via JS -->
+            </div>
+            <div class="px-6 py-3 border-t border-slate-800 bg-slate-950/50 flex justify-end">
+                <button onclick="closeSelectPartModal()" class="px-4 py-2 rounded-lg font-semibold text-slate-300 hover:bg-slate-800 transition text-sm">
+                    Cancelar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL 2: CADASTRAR / EDITAR PEÇA                      -->
+    <!-- ===================================================== -->
+    <div id="part-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/50">
+                <h3 id="part-modal-title" class="text-lg font-bold text-white">Cadastrar Nova Peça</h3>
+                <button onclick="closePartModal()" class="text-slate-400 hover:text-white text-2xl leading-none px-2">&times;</button>
+            </div>
+            <form id="part-form" onsubmit="handleSavePart(event)" class="p-6 space-y-4">
+                <input type="hidden" id="part-id">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold uppercase text-slate-400 mb-1">Código (SKU) *</label>
+                        <input type="text" id="part-sku" required placeholder="Ex: MAT-1042" class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white font-mono text-sm focus:outline-none focus:border-emerald-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-slate-400 mb-1">Unidade *</label>
+                        <select id="part-unit" required class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:border-emerald-500">
+                            <option value="UN">UN</option>
+                            <option value="KG">KG</option>
+                            <option value="CX">CX</option>
+                            <option value="M">M</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold uppercase text-slate-400 mb-1">Nome / Descrição da Peça *</label>
+                    <input type="text" id="part-name" required placeholder="Ex: Parafuso M6 Sextavado Inox" class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:border-emerald-500">
+                </div>
+                <div class="pt-3 flex items-center justify-end gap-3 border-t border-slate-800">
+                    <button type="button" onclick="closePartModal()" class="px-4 py-2 rounded-lg font-semibold text-slate-300 hover:bg-slate-800 transition text-sm">
+                        Cancelar
+                    </button>
+                    <button type="submit" class="px-5 py-2 rounded-lg font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition active:scale-95 text-sm">
+                        Salvar Peça
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL 3: NOVA LINHA -->
+    <div id="add-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/50">
+                <h3 class="text-lg font-bold text-white">Nova Linha / Estação</h3>
+                <button type="button" onclick="closeLineModal()" class="text-slate-400 hover:text-white text-2xl leading-none px-2">&times;</button>
+            </div>
+            <form id="add-station-form" onsubmit="handleAddStation(event)" class="p-6 space-y-4">
+                <div><label class="block text-xs font-bold uppercase text-slate-400 mb-1">Nome da Linha *</label>
+                <input type="text" id="input-line-name" required placeholder="Ex: Linha 07 - Montagem" class="w-full px-3.5 py-2 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:border-emerald-500"></div>
+                <div class="pt-3 flex items-center justify-end gap-3 border-t border-slate-800">
+                    <button type="button" onclick="closeLineModal()" class="px-4 py-2 rounded-lg font-semibold text-slate-300 hover:bg-slate-800 transition text-sm">Cancelar</button>
+                    <button type="submit" class="px-5 py-2 rounded-lg font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg transition active:scale-95 text-sm">Salvar Linha</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ===================================================== -->
+    <!-- MODAL 4: EDITAR ESTAÇÃO DE PRODUÇÃO                   -->
+    <!-- ===================================================== -->
+    <div id="edit-station-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/50">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/></svg>
+                    </div>
+                    <h3 class="text-lg font-bold text-white">Editar Estação de Produção</h3>
+                </div>
+                <button type="button" onclick="closeEditStationModal()" class="text-slate-400 hover:text-white text-2xl leading-none px-2">&times;</button>
+            </div>
+            <form id="edit-station-form" onsubmit="handleSaveEditStation(event)" class="p-6 space-y-4">
+                <input type="hidden" id="edit-station-id">
+                <div>
+                    <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Nome da Estação / Linha *</label>
+                    <input type="text" id="edit-station-name" required placeholder="Ex: Linha 01 - Montagem" class="w-full px-4 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Setor / Área</label>
+                        <input type="text" id="edit-station-sector" placeholder="Ex: Montagem Final" class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Responsável / Líder</label>
+                        <input type="text" id="edit-station-leader" placeholder="Ex: Carlos Silva" class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold uppercase text-slate-400 mb-1.5">Meta / Observação</label>
+                    <textarea id="edit-station-notes" rows="2" placeholder="Ex: Meta 120 un/hora • Turno A" class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-lg text-white text-sm placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"></textarea>
+                </div>
+
+                <!-- Área de Confirmação de Exclusão (sem usar confirm() nativo) -->
+                <div id="edit-station-delete-confirm" class="hidden p-3.5 rounded-xl bg-red-950/60 border border-red-500/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <p class="text-xs font-bold text-red-200">Tem certeza que deseja excluir esta estação?</p>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <button type="button" onclick="toggleDeleteConfirm(false)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition">Cancelar</button>
+                        <button type="button" onclick="confirmDeleteStation()" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition shadow">Sim, Excluir</button>
+                    </div>
+                </div>
+
+                <div class="pt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800">
+                    <button type="button" id="btn-trigger-delete-station" onclick="toggleDeleteConfirm(true)" class="px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm bg-red-600/15 hover:bg-red-600 text-red-400 hover:text-white border border-red-500/40 transition active:scale-95 flex items-center gap-1.5">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>
+                        Excluir Estação
+                    </button>
+                    <div class="flex items-center gap-2 ml-auto">
+                        <button type="button" onclick="closeEditStationModal()" class="px-4 py-2 rounded-lg font-semibold text-slate-300 hover:bg-slate-800 transition text-sm">
+                            Cancelar
+                        </button>
+                        <button type="submit" class="px-5 py-2 rounded-lg font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-lg transition active:scale-95 text-sm">
+                            Salvar Alterações
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Container para Notificações Toast -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ===================================================== -->
+    <!-- LÓGICA JAVASCRIPT COMPLETA                            -->
+    <!-- ===================================================== -->
+    <script>
+        const STORAGE_PARTS_KEY = 'andon_parts_db_v1';
+        const STORAGE_STATIONS_KEY = 'andon_stations_db_v1';
+        const STORAGE_LOGS_KEY = 'andon_logs_db_v1';
+
+        // Dados iniciais realistas de fábrica
+        const DEFAULT_PARTS = [
+            { id: 1, sku: "MAT-1042", name: "Parafuso M6 Sextavado Inox", category: "Fixação", location: "Corredor A - Prat. 01", qty: 450, min: 150, unit: "UN" },
+            { id: 2, sku: "EMB-3091", name: "Caixa Papelão Tipo B (40x30)", category: "Embalagem", location: "Corredor D - Palete 03", qty: 80, min: 50, unit: "CX" },
+            { id: 3, sku: "EL-8820", name: "Placa PCB Principal v2", category: "Eletrônica", location: "Corredor B - ESD 02", qty: 18, min: 25, unit: "UN" },
+            { id: 4, sku: "INS-0441", name: "Fita Adesiva 48mm Transparente", category: "Embalagem", location: "Corredor D - Prat. 05", qty: 62, min: 20, unit: "UN" },
+            { id: 5, sku: "ETQ-9012", name: "Etiqueta Serial QR Térmica", category: "Embalagem", location: "Corredor D - Gaveta 02", qty: 1200, min: 500, unit: "UN" },
+            { id: 6, sku: "EL-4510", name: "Conector USB-C Blindado", category: "Eletrônica", location: "Corredor B - ESD 04", qty: 0, min: 100, unit: "UN" },
+            { id: 7, sku: "MEC-2201", name: "Rolamento 6205-2RS", category: "Mecânica", location: "Corredor C - Prat. 03", qty: 12, min: 15, unit: "UN" },
+            { id: 8, sku: "ELE-7715", name: "Cabo Flexível 2,5mm Preto", category: "Elétrica", location: "Corredor E - Bobina 01", qty: 180, min: 50, unit: "M" },
+            { id: 9, sku: "FIX-3310", name: "Porca Autotravante M8", category: "Fixação", location: "Corredor A - Gaveta 08", qty: 300, min: 100, unit: "UN" },
+            { id: 10, sku: "MEC-5540", name: "Graxa Industrial Alta Temp.", category: "Mecânica", location: "Corredor C - Armário 02", qty: 4, min: 6, unit: "KG" }
+        ];
+
+        const DEFAULT_STATIONS = [
+            { id: 1, name: "Linha 01 - Montagem", sector: "Montagem", leader: "Carlos Silva", notes: "Meta: 120 un/h", material: "Parafuso M6 Sextavado Inox", code: "MAT-1042", status: "ok", alertStartTime: null, startTimeStr: null },
+            { id: 2, name: "Linha 02 - Embalagem", sector: "Expedição", leader: "Ana Oliveira", notes: "Meta: 95 cx/h", material: "Caixa Papelão Tipo B (40x30)", code: "EMB-3091", status: "ok", alertStartTime: null, startTimeStr: null },
+            { id: 3, name: "Linha 03 - Solda", sector: "SMD / Eletrônica", leader: "Marcos Souza", notes: "Prioridade Alta", material: "Placa PCB Principal v2", code: "EL-8820", status: "low", alertStartTime: null, startTimeStr: null },
+            { id: 4, name: "Linha 04 - Acabamento", sector: "Acabamento", leader: "Juliana Lima", notes: "Turno A", material: "Fita Adesiva 48mm Transparente", code: "INS-0441", status: "ok", alertStartTime: null, startTimeStr: null },
+            { id: 5, name: "Linha 05 - Inspeção", sector: "Qualidade", leader: "Roberto Alves", notes: "Inspeção 100%", material: "Etiqueta Serial QR Térmica", code: "ETQ-9012", status: "ok", alertStartTime: null, startTimeStr: null },
+            { id: 6, name: "Linha 06 - Submontagem", sector: "Submontagem", leader: "Fernanda Costa", notes: "Requer ESD", material: "Conector USB-C Blindado", code: "EL-4510", status: "ok", alertStartTime: null, startTimeStr: null }
+        ];
+
+        let parts = [];
+        let stations = [];
+        let logs = [];
+        let activeTab = 'andon';
+        let pendingCriticalLineId = null;
+
+        // Áudio
+        let audioCtx = null;
+        let audioEnabled = false;
+        let isMuted = false;
+        let alarmInterval = null;
+
+        // ==========================================
+        // PERSISTÊNCIA (LOCALSTORAGE)
+        // ==========================================
+        // FIREBASE - painel-alerta-falta
+        const firebaseConfig = {
+          apiKey: "AIzaSyBpsKMk9b-5_PErxqBRRdPovtQ5G7nolEw",
+          authDomain: "painel-alerta-falta.firebaseapp.com",
+          databaseURL: "https://painel-alerta-falta-default-rtdb.firebaseio.com",
+          projectId: "painel-alerta-falta",
+          storageBucket: "painel-alerta-falta.firebasestorage.app",
+          messagingSenderId: "722631095338",
+          appId: "1:722631095338:web:1ea0252feefa70fd17ff53",
+          measurementId: "G-34BJYQB50C"
+        };
+        let dbRef=null, applyingRemote=false, firebaseReady=false, saveTimer=null;
+        try{ firebase.initializeApp(firebaseConfig); dbRef=firebase.database().ref('painel_alerta_falta'); }catch(e){ console.error(e); }
+
+        function setSyncBadge(txt,cls){ const b=document.getElementById('sync-badge'); if(b){ b.textContent=txt; b.className='ml-2 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-bold '+cls; } }
+        const toArray=v=> Array.isArray(v)?v:(v?Object.values(v):[]);
+
+        function loadData() {
+            // fallback local enquanto Firebase não responde
+            try{ parts=JSON.parse(localStorage.getItem(STORAGE_PARTS_KEY))||JSON.parse(JSON.stringify(DEFAULT_PARTS)); }catch{ parts=JSON.parse(JSON.stringify(DEFAULT_PARTS)); }
+            try{ stations=JSON.parse(localStorage.getItem(STORAGE_STATIONS_KEY))||JSON.parse(JSON.stringify(DEFAULT_STATIONS)); }catch{ stations=JSON.parse(JSON.stringify(DEFAULT_STATIONS)); }
+            try{ logs=JSON.parse(localStorage.getItem(STORAGE_LOGS_KEY))||[]; }catch{ logs=[]; }
+            if(!dbRef){ setSyncBadge('● Offline (local)','text-red-400'); return; }
+            dbRef.on('value', snap=>{
+                const data=snap.val();
+                if(!data){ firebaseReady=true; setSyncBadge('● Sincronizado','text-emerald-400'); saveData(true); return; }
+                applyingRemote=true;
+                parts=toArray(data.parts); stations=toArray(data.stations); logs=toArray(data.logs);
+                localStorage.setItem(STORAGE_PARTS_KEY,JSON.stringify(parts));
+                localStorage.setItem(STORAGE_STATIONS_KEY,JSON.stringify(stations));
+                localStorage.setItem(STORAGE_LOGS_KEY,JSON.stringify(logs));
+                firebaseReady=true; applyingRemote=false;
+                setSyncBadge('● Sincronizado','text-emerald-400');
+                renderAll();
+            }, err=>{ console.error(err); setSyncBadge('● Erro Firebase: '+err.code,'text-red-400'); showToast('Firebase: '+err.message+' Verifique as regras do Realtime Database.','warning'); });
+        }
+
+        function saveData(force=false) {
+            try{
+                localStorage.setItem(STORAGE_PARTS_KEY, JSON.stringify(parts));
+                localStorage.setItem(STORAGE_STATIONS_KEY, JSON.stringify(stations));
+                localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(logs));
+            }catch(e){}
+            if(!dbRef || applyingRemote || (!firebaseReady && !force)) return;
+            clearTimeout(saveTimer);
+            saveTimer=setTimeout(()=>{
+                setSyncBadge('● Salvando...','text-amber-300');
+                dbRef.set({parts,stations,logs,updatedAt:Date.now()})
+                  .then(()=>setSyncBadge('● Sincronizado','text-emerald-400'))
+                  .catch(err=>{ console.error(err); setSyncBadge('● Erro ao salvar: '+err.code,'text-red-400'); showToast('Erro ao salvar no Firebase: '+err.message,'warning'); });
+            },300);
+        }
+
+        // ==========================================
+        // INICIALIZAÇÃO
+        // ==========================================
+        window.onload = function() {
+            loadData();
+            updateClock();
+            setInterval(updateClock, 1000);
+            setInterval(updateTimersAndDisplay, 1000);
+            renderAll();
+        };
+
+        function renderAll() {
+            renderStations();
+            renderParts();
+            renderLogs();
+            updateKPIs();
+            updatePartsKPIs();
+            checkAlarmState();
+        }
+
+        // ==========================================
+        // NAVEGAÇÃO POR ABAS
+        // ==========================================
+        function switchTab(tab) {
+            activeTab = tab;
+            const viewAndon = document.getElementById('view-andon');
+            const viewParts = document.getElementById('view-parts');
+            const btnAndon = document.getElementById('tab-btn-andon');
+            const btnParts = document.getElementById('tab-btn-parts');
+
+            if (tab === 'andon') {
+                viewAndon.classList.remove('hidden');
+                viewAndon.classList.add('flex');
+                viewParts.classList.add('hidden');
+                viewParts.classList.remove('flex');
+                btnAndon.className = btnAndon.className.replace('tab-inactive', 'tab-active');
+                btnParts.className = btnParts.className.replace('tab-active', 'tab-inactive');
+            } else {
+                viewParts.classList.remove('hidden');
+                viewParts.classList.add('flex');
+                viewAndon.classList.add('hidden');
+                viewAndon.classList.remove('flex');
+                btnParts.className = btnParts.className.replace('tab-inactive', 'tab-active');
+                btnAndon.className = btnAndon.className.replace('tab-active', 'tab-inactive');
+                renderParts();
+            }
+        }
+
+        // ==========================================
+        // RELÓGIO E FORMATAÇÃO
+        // ==========================================
+        function getCurrentTimeString() {
+            return new Date().toLocaleTimeString('pt-BR', { hour12: false });
+        }
+
+        function updateClock() {
+            const now = new Date();
+            const timeStr = now.toLocaleTimeString('pt-BR', { hour12: false });
+            const dateStr = now.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }).toUpperCase();
+            document.getElementById('clock-desktop').textContent = timeStr;
+            document.getElementById('clock-mobile').textContent = timeStr;
+            document.getElementById('date-desktop').textContent = dateStr;
+        }
+
+        function formatDuration(ms) {
+            if (!ms || ms < 0) return "00:00";
+            const totalSeconds = Math.floor(ms / 1000);
+            const hrs = Math.floor(totalSeconds / 3600);
+            const mins = Math.floor((totalSeconds % 3600) / 60);
+            const secs = totalSeconds % 60;
+            if (hrs > 0) {
+                return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+            }
+            return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+
+        // ==========================================
+        // SISTEMA DE ALERTA SONORO (WEB AUDIO API)
+        // ==========================================
+        function initAudioContext() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+            }
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        }
+
+        function toggleAudioSystem() {
+            initAudioContext();
+            audioEnabled = !audioEnabled;
+            const btn = document.getElementById('btn-audio-toggle');
+            const text = document.getElementById('text-audio-toggle');
+
+            if (audioEnabled) {
+                btn.className = "px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-2 transition shadow-md border bg-emerald-600/20 border-emerald-500 text-emerald-300 hover:bg-emerald-600/30 active:scale-95";
+                text.textContent = "SOM ATIVADO";
+                showToast("Sistema de áudio ativado!", "success");
+                playBeep(880, 0.1, 'sine');
+                checkAlarmState();
+            } else {
+                btn.className = "px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-2 transition shadow-md border bg-amber-600/20 border-amber-500 text-amber-300 hover:bg-amber-600/30 active:scale-95";
+                text.textContent = "ATIVAR SOM";
+                stopAlarmLoop();
+                showToast("Sistema de áudio desativado.", "warning");
+            }
+        }
+
+        function playBeep(frequency, duration, type = 'square') {
+            if (!audioCtx) return;
+            try {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start();
+                osc.stop(audioCtx.currentTime + duration);
+            } catch (e) {
+                console.error("Erro ao reproduzir áudio:", e);
+            }
+        }
+
+        function playIndustrialSiren() {
+            if (!audioCtx || !audioEnabled || isMuted) return;
+            playBeep(780, 0.25, 'sawtooth');
+            setTimeout(() => {
+                if (audioEnabled && !isMuted) playBeep(580, 0.30, 'sawtooth');
+            }, 280);
+        }
+
+        function testAlarm() {
+            initAudioContext();
+            playBeep(780, 0.25, 'sawtooth');
+            setTimeout(() => playBeep(580, 0.30, 'sawtooth'), 280);
+            showToast("Testando sirene industrial...", "info");
+        }
+
+        function startAlarmLoop() {
+            if (alarmInterval) return;
+            playIndustrialSiren();
+            alarmInterval = setInterval(playIndustrialSiren, 1500);
+        }
+
+        function stopAlarmLoop() {
+            if (alarmInterval) {
+                clearInterval(alarmInterval);
+                alarmInterval = null;
+            }
+        }
+
+        function toggleMute() {
+            isMuted = !isMuted;
+            updateMuteButtons();
+            checkAlarmState();
+            if (isMuted) showToast("Alarme silenciado temporariamente.", "info");
+        }
+
+        function updateMuteButtons() {
+            const btnHeader = document.getElementById('btn-mute-header');
+            const textHeader = document.getElementById('text-mute-header');
+            const btnBanner = document.getElementById('btn-mute-banner');
+            if (isMuted) {
+                textHeader.textContent = "REATIVAR ALARME";
+                btnHeader.className = "px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-1.5 transition bg-slate-700 hover:bg-slate-600 text-slate-200 border border-slate-500 active:scale-95";
+                btnBanner.textContent = "Reativar Alarme";
+            } else {
+                textHeader.textContent = "SILENCIAR";
+                btnHeader.className = "px-3.5 py-2 rounded-lg font-bold text-xs sm:text-sm flex items-center gap-1.5 transition bg-red-600 hover:bg-red-500 text-white border border-red-400 shadow-lg shadow-red-900/50 active:scale-95";
+                btnBanner.textContent = "Silenciar Alarme";
+            }
+        }
+
+        function checkAlarmState() {
+            const criticalStations = stations.filter(s => s.status === 'critical');
+            const banner = document.getElementById('critical-banner');
+            const btnMuteHeader = document.getElementById('btn-mute-header');
+            const kpiCritCard = document.getElementById('kpi-critical-card');
+            const badgeAndon = document.getElementById('badge-andon-critical');
+
+            if (criticalStations.length > 0) {
+                banner.classList.remove('hidden');
+                btnMuteHeader.classList.remove('hidden');
+                kpiCritCard.classList.add('critical-card-glow');
+                badgeAndon.classList.remove('hidden');
+                badgeAndon.textContent = criticalStations.length;
+                const details = criticalStations.map(s => `${s.name} (${s.code})`).join(', ');
+                document.getElementById('critical-banner-text').textContent = `Falta crítica em: ${details}`;
+                if (audioEnabled && !isMuted) startAlarmLoop();
+                else stopAlarmLoop();
+            } else {
+                banner.classList.add('hidden');
+                btnMuteHeader.classList.add('hidden');
+                kpiCritCard.classList.remove('critical-card-glow');
+                badgeAndon.classList.add('hidden');
+                isMuted = false;
+                updateMuteButtons();
+                stopAlarmLoop();
+            }
+        }
+
+        // ==========================================
+        // INTEGRAÇÃO ANDON <-> BANCO DE PEÇAS
+        // ==========================================
+        function openSelectPartModal(lineId) {
+            pendingCriticalLineId = lineId;
+            const station = stations.find(s => s.id === lineId);
+            if (!station) return;
+            document.getElementById('select-part-line-label').textContent = `Linha: ${station.name}`;
+            document.getElementById('select-part-search').value = '';
+            renderSelectPartList();
+            const modal = document.getElementById('select-part-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('select-part-search').focus();
+        }
+
+        function closeSelectPartModal() {
+            pendingCriticalLineId = null;
+            const modal = document.getElementById('select-part-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function renderSelectPartList() {
+            const term = document.getElementById('select-part-search').value.toLowerCase().trim();
+            const container = document.getElementById('select-part-list');
+            container.innerHTML = '';
+
+            const filtered = parts.filter(p =>
+                (p.sku || '').toLowerCase().includes(term) ||
+                (p.name || '').toLowerCase().includes(term) ||
+                (p.location || '').toLowerCase().includes(term)
+            );
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<p class="text-center text-slate-400 py-6 text-sm">Nenhuma peça encontrada no Banco de Peças.</p>`;
+                return;
+            }
+
+            filtered.forEach(p => {
+                const st = getPartStatus(p);
+                let badge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">${p.qty} ${p.unit}</span>`;
+                if (st === 'low') badge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300">${p.qty} ${p.unit}</span>`;
+                if (st === 'zero') badge = `<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-red-600 text-white">0 ${p.unit} (FALTA)</span>`;
+
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.onclick = () => confirmCriticalWithPart(p.id);
+                btn.className = "w-full text-left p-3 rounded-xl border border-slate-700 bg-slate-950/70 hover:bg-red-950/60 hover:border-red-500 transition flex items-center justify-between gap-3";
+                btn.innerHTML = `
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="font-mono text-xs font-bold text-emerald-400">${p.sku}</span>
+                            <span class="text-sm font-bold text-white">${p.name}</span>
+                        </div>
+                        <p class="text-xs text-slate-400 mt-0.5">${p.category || 'Geral'} • ${p.location || '-'}</p>
+                    </div>
+                    ${badge}
+                `;
+                container.appendChild(btn);
+            });
+        }
+
+        function confirmCriticalWithPart(partId) {
+            const lineId = pendingCriticalLineId;
+            const part = parts.find(p => p.id === partId);
+            closeSelectPartModal();
+            if (!lineId || !part) return;
+            setStationStatus(lineId, 'critical', part);
+        }
+
+        function setStationStatus(id, newStatus, selectedPart = null) {
+            const station = stations.find(s => s.id === id);
+            if (!station) return;
+            if (station.status === newStatus && !selectedPart) return;
+
+            const oldStatus = station.status;
+            const nowStr = getCurrentTimeString();
+            let durationText = "-";
+
+            if (oldStatus === 'critical' && station.alertStartTime) {
+                durationText = formatDuration(Date.now() - station.alertStartTime);
+            }
+
+            if (selectedPart) {
+                station.material = selectedPart.name;
+                station.code = selectedPart.sku;
+            }
+
+            station.status = newStatus;
+
+            if (newStatus === 'critical') {
+                station.alertStartTime = Date.now();
+                station.startTimeStr = nowStr;
+                isMuted = false;
+                updateMuteButtons();
+                addLog(nowStr, "-", station.name, `${station.code} - ${station.material}`, "FALTA DE MATERIAL", "critical", "Em andamento");
+                if (!audioEnabled) showToast("Dica: Clique em 'ATIVAR SOM' no topo para ouvir a sirene!", "warning");
+            } else if (newStatus === 'low') {
+                const startLog = station.startTimeStr || nowStr;
+                station.alertStartTime = null;
+                station.startTimeStr = null;
+                addLog(startLog, oldStatus === 'critical' ? nowStr : "-", station.name, `${station.code} - ${station.material}`, "Estoque Baixo", "low", durationText);
+                if (audioEnabled) playBeep(520, 0.15, 'triangle');
+            } else {
+                const startLog = station.startTimeStr || nowStr;
+                station.alertStartTime = null;
+                station.startTimeStr = null;
+                addLog(startLog, oldStatus === 'critical' ? nowStr : "-", station.name, `${station.code} - ${station.material}`, "Reabastecido / Normalizado", "ok", durationText);
+                if (audioEnabled) playBeep(1040, 0.12, 'sine');
+            }
+
+            saveData();
+            renderStations();
+            updateKPIs();
+            checkAlarmState();
+        }
+
+        // ==========================================
+        // RENDERIZAÇÃO DAS ESTAÇÕES ANDON
+        // ==========================================
+        function renderStations() {
+            const grid = document.getElementById('stations-grid');
+            grid.innerHTML = '';
+
+            stations.forEach(station => {
+                let cardClasses = "rounded-2xl border-2 p-5 flex flex-col justify-between transition-all duration-300 shadow-lg ";
+                let badgeHtml = "";
+                let timerHtml = "";
+
+                if (station.status === 'ok') {
+                    cardClasses += "bg-slate-900/90 border-emerald-500/40 hover:border-emerald-400";
+                    badgeHtml = `<span class="px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">OK</span>`;
+                    timerHtml = `<span class="text-slate-500 font-mono text-sm font-semibold">Operando Normal</span>`;
+                } else if (station.status === 'low') {
+                    cardClasses += "bg-amber-950/20 border-amber-500/70";
+                    badgeHtml = `<span class="px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/60">Estoque Baixo</span>`;
+                    timerHtml = `<span class="text-amber-400 font-mono text-sm font-bold">Atenção</span>`;
+                } else {
+                    cardClasses += "critical-card-glow border-red-500 text-white";
+                    badgeHtml = `<span class="px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider bg-red-600 text-white border border-red-300 animate-pulse-fast">Falta Material</span>`;
+                    const elapsed = station.alertStartTime ? Date.now() - station.alertStartTime : 0;
+                    timerHtml = `<span id="timer-${station.id}" class="text-white bg-red-900/80 border border-red-400/50 px-2.5 py-0.5 rounded-lg font-mono text-base font-extrabold tracking-wider">${formatDuration(elapsed)}</span>`;
+                }
+
+                const card = document.createElement('div');
+                card.className = cardClasses;
+
+                const metaChips = [];
+                if (station.sector) metaChips.push(`<span class="px-2 py-0.5 rounded bg-black/25 border border-white/10 text-[11px] font-semibold ${station.status === 'critical' ? 'text-red-100' : 'text-slate-300'}">${station.sector}</span>`);
+                if (station.leader) metaChips.push(`<span class="px-2 py-0.5 rounded bg-black/25 border border-white/10 text-[11px] font-semibold ${station.status === 'critical' ? 'text-red-100' : 'text-slate-300'}">Líder: ${station.leader}</span>`);
+                const metaHtml = metaChips.length > 0 ? `<div class="flex flex-wrap items-center gap-1.5 mt-1.5">${metaChips.join('')}</div>` : '';
+                const notesHtml = station.notes ? `<p class="text-xs mt-1.5 italic ${station.status === 'critical' ? 'text-red-200/90' : 'text-slate-400'}">${station.notes}</p>` : '';
+
+                card.innerHTML = `
+                    <div>
+                        <div class="flex items-start justify-between gap-2 mb-3">
+                            <div class="min-w-0">
+                                <h3 class="text-lg sm:text-xl font-extrabold tracking-tight leading-snug truncate ${station.status === 'critical' ? 'text-white' : 'text-slate-100'}" title="${station.name}">${station.name}</h3>
+                                ${metaHtml}
+                                ${notesHtml}
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                ${badgeHtml}
+                                <button onclick="openEditStationModal(${station.id})" title="Editar Estação de Produção" class="p-1.5 rounded-lg border transition active:scale-95 ${station.status === 'critical' ? 'bg-red-900/60 hover:bg-red-800 border-red-400/50 text-red-100' : 'bg-slate-800/80 hover:bg-blue-600 border-slate-700 hover:border-blue-400 text-slate-300 hover:text-white'}">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="bg-black/30 rounded-xl p-3.5 border border-white/10 mb-5">
+                            <p class="text-[11px] uppercase tracking-wider font-bold ${station.status === 'critical' ? 'text-red-200' : 'text-slate-400'}">Peça / Material</p>
+                            <p class="text-base sm:text-lg font-bold mt-0.5 ${station.status === 'critical' ? 'text-white' : 'text-slate-200'}">${station.material}</p>
+                            <div class="flex items-center justify-between mt-2 pt-2 border-t border-white/10">
+                                <span class="text-xs font-mono ${station.status === 'critical' ? 'text-red-200' : 'text-slate-400'}">SKU: ${station.code || 'N/A'}</span>
+                                ${timerHtml}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="openSelectPartModal(${station.id})" class="py-2.5 px-2 rounded-lg text-xs font-extrabold uppercase tracking-wide transition active:scale-95 border ${station.status === 'critical' ? 'bg-red-700 border-red-400 text-white' : 'bg-red-600/20 hover:bg-red-600 border-red-500/50 text-red-300 hover:text-white'}">
+                            Falta
+                        </button>
+                        <button onclick="setStationStatus(${station.id}, 'low')" class="py-2.5 px-2 rounded-lg text-xs font-extrabold uppercase tracking-wide transition active:scale-95 border ${station.status === 'low' ? 'bg-amber-600 border-amber-300 text-white opacity-70 cursor-default' : 'bg-amber-500/20 hover:bg-amber-500 border-amber-500/50 text-amber-300 hover:text-slate-950'}">
+                            Baixo
+                        </button>
+                        <button onclick="setStationStatus(${station.id}, 'ok')" class="py-2.5 px-2 rounded-lg text-xs font-extrabold uppercase tracking-wide transition active:scale-95 border ${station.status === 'ok' ? 'bg-emerald-600 border-emerald-300 text-white opacity-70 cursor-default' : 'bg-emerald-500/20 hover:bg-emerald-500 border-emerald-500/50 text-emerald-300 hover:text-slate-950'}">
+                            OK
+                        </button>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function updateTimersAndDisplay() {
+            stations.forEach(station => {
+                if (station.status === 'critical' && station.alertStartTime) {
+                    const el = document.getElementById(`timer-${station.id}`);
+                    if (el) el.textContent = formatDuration(Date.now() - station.alertStartTime);
+                }
+            });
+        }
+
+        function updateKPIs() {
+            document.getElementById('kpi-total').textContent = stations.length;
+            document.getElementById('kpi-ok').textContent = stations.filter(s => s.status === 'ok').length;
+            document.getElementById('kpi-low').textContent = stations.filter(s => s.status === 'low').length;
+            document.getElementById('kpi-critical').textContent = stations.filter(s => s.status === 'critical').length;
+        }
+
+        // ==========================================
+        // BANCO DE PEÇAS (CRUD, BUSCA, CSV)
+        // ==========================================
+        function getPartStatus(part) {
+            const qty = Number(part.qty) || 0;
+            const min = Number(part.min) || 0;
+            if (qty <= 0) return 'zero';
+            if (min > 0 && qty <= min) return 'low';
+            return 'ok';
+        }
+
+        function updatePartsKPIs() {
+            const total = parts.length;
+            const ok = parts.filter(p => getPartStatus(p) === 'ok').length;
+            const low = parts.filter(p => getPartStatus(p) === 'low').length;
+            const zero = parts.filter(p => getPartStatus(p) === 'zero').length;
+
+            document.getElementById('parts-kpi-total').textContent = total;
+            document.getElementById('parts-kpi-ok').textContent = ok;
+            document.getElementById('parts-kpi-low').textContent = low;
+            document.getElementById('parts-kpi-zero').textContent = zero;
+
+            const badgeZero = document.getElementById('badge-parts-zero');
+            if (zero > 0) {
+                badgeZero.classList.remove('hidden');
+                badgeZero.textContent = zero;
+            } else {
+                badgeZero.classList.add('hidden');
+            }
+        }
+
+        function renderParts() {
+            const tbody = document.getElementById('parts-table-body');
+            const search = (document.getElementById('parts-search').value || '').toLowerCase().trim();
+            const cat = document.getElementById('parts-filter-category').value;
+            const statusFilter = document.getElementById('parts-filter-status').value;
+
+            const filtered = parts.filter(p => {
+                const sku = (p.sku || '').toLowerCase();
+                const name = (p.name || '').toLowerCase();
+                const loc = (p.location || '').toLowerCase();
+                const matchSearch = sku.includes(search) || name.includes(search) || loc.includes(search);
+                const matchCat = cat === 'ALL' || (p.category || 'Geral') === cat;
+                const st = getPartStatus(p);
+                const matchStatus = statusFilter === 'ALL' || st === statusFilter;
+                return matchSearch && matchCat && matchStatus;
+            });
+
+            tbody.innerHTML = '';
+            if (filtered.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="8" class="px-5 py-8 text-center text-slate-400">Nenhuma peça encontrada com os filtros atuais.</td></tr>`;
+                updatePartsKPIs();
+                return;
+            }
+
+            filtered.forEach(p => {
+                const st = getPartStatus(p);
+                let rowClass = "hover:bg-slate-800/40 transition";
+                let badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">OK</span>`;
+                if (st === 'low') {
+                    badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/50">Baixo</span>`;
+                } else if (st === 'zero') {
+                    badge = `<span class="px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase bg-red-500/20 text-red-400 border border-red-500/50">Em Falta</span>`;
+                }
+                const qty = Number(p.qty) || 0;
+                const min = Number(p.min) || 0;
+                const unit = p.unit || 'UN';
+
+                const tr = document.createElement('tr');
+                tr.className = rowClass;
+                tr.innerHTML = `
+                    <td class="px-4 py-3 whitespace-nowrap">${badge}</td>
+                    <td class="px-4 py-3 font-mono font-bold text-emerald-400 whitespace-nowrap">${p.sku || '-'}</td>
+                    <td class="px-4 py-3 font-bold text-slate-100">${p.name || '-'}</td>
+                    <td class="px-4 py-3 text-slate-400 whitespace-nowrap">${p.category || '-'}</td>
+                    <td class="px-4 py-3 text-slate-400 whitespace-nowrap">${p.location || '-'}</td>
+                    <td class="px-4 py-3 whitespace-nowrap">
+                        <div class="flex items-center justify-center gap-2">
+                            <button onclick="adjustStock(${p.id}, -1)" class="w-7 h-7 rounded bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white font-bold transition" title="Dar baixa (-1)">-</button>
+                            <span class="font-mono font-extrabold text-base min-w-[60px] text-center ${st === 'zero' ? 'text-red-400' : (st === 'low' ? 'text-amber-300' : 'text-white')}">${qty} <span class="text-xs font-normal text-slate-400">${unit}</span></span>
+                            <button onclick="adjustStock(${p.id}, 1)" class="w-7 h-7 rounded bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white font-bold transition" title="Adicionar (+1)">+</button>
+                        </div>
+                    </td>
+                    <td class="px-4 py-3 font-mono text-center text-slate-400 whitespace-nowrap">${min > 0 ? `${min} ${unit}` : '-'}</td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                        <button onclick="openPartModal(${p.id})" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white text-xs font-bold transition">Editar</button>
+                        <button onclick="deletePart(${p.id})" class="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-red-600 text-red-300 hover:text-white text-xs font-bold transition">Excluir</button>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            updatePartsKPIs();
+        }
+
+        function adjustStock(id, delta) {
+            const part = parts.find(p => p.id === id);
+            if (!part) return;
+            const newQty = Math.max(0, part.qty + delta);
+            part.qty = newQty;
+            saveData();
+            renderParts();
+            if (newQty === 0) {
+                showToast(`ALERTA: ${part.sku} (${part.name}) zerou o estoque!`, "warning");
+                if (audioEnabled) playBeep(600, 0.25, 'sawtooth');
+            }
+        }
+
+        function openPartModal(id = null) {
+            const modal = document.getElementById('part-modal');
+            const title = document.getElementById('part-modal-title');
+            if (id) {
+                const p = parts.find(item => item.id === id);
+                if (!p) return;
+                title.textContent = "Editar Peça";
+                document.getElementById('part-id').value = p.id;
+                document.getElementById('part-sku').value = p.sku || '';
+                document.getElementById('part-name').value = p.name || '';
+                document.getElementById('part-unit').value = p.unit || 'UN';
+            } else {
+                title.textContent = "Cadastrar Nova Peça";
+                document.getElementById('part-form').reset();
+                document.getElementById('part-id').value = '';
+                document.getElementById('part-unit').value = 'UN';
+            }
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closePartModal() {
+            const modal = document.getElementById('part-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function handleSavePart(e) {
+            e.preventDefault();
+            const idVal = document.getElementById('part-id').value;
+            const existingPart = idVal ? parts.find(p => p.id === Number(idVal)) : null;
+
+            const partObj = {
+                id: idVal ? Number(idVal) : (parts.length ? Math.max(...parts.map(p => p.id)) + 1 : 1),
+                sku: document.getElementById('part-sku').value.trim().toUpperCase(),
+                name: document.getElementById('part-name').value.trim(),
+                category: existingPart ? (existingPart.category || 'Geral') : 'Geral',
+                location: existingPart ? (existingPart.location || '-') : '-',
+                qty: existingPart ? (Number(existingPart.qty) || 0) : 0,
+                min: existingPart ? (Number(existingPart.min) || 0) : 0,
+                unit: document.getElementById('part-unit').value || 'UN'
+            };
+
+            if (idVal) {
+                const idx = parts.findIndex(p => p.id === Number(idVal));
+                if (idx >= 0) parts[idx] = partObj;
+                showToast(`Peça ${partObj.sku} atualizada.`, "success");
+            } else {
+                parts.push(partObj);
+                showToast(`Peça ${partObj.sku} cadastrada!`, "success");
+            }
+
+            saveData();
+            closePartModal();
+            renderParts();
+        }
+
+        function deletePart(id) {
+            const part = parts.find(p => p.id === id);
+            if (!part) return;
+            parts = parts.filter(p => p.id !== id);
+            saveData();
+            renderParts();
+            showToast(`Peça ${part.sku} removida do banco.`, "info");
+        }
+
+
+        // IMPORTAR LISTA TÉCNICA: Nº componente | Texto breve objeto | Qtd.
+        function importPartsFile(e){
+            const file=e.target.files[0]; e.target.value='';
+            if(!file) return;
+            if(typeof XLSX==='undefined'){ showToast('Biblioteca de Excel não carregou. Verifique a internet.','warning'); return; }
+            const reader=new FileReader();
+            reader.onload=function(ev){
+                try{
+                    const wb=XLSX.read(new Uint8Array(ev.target.result),{type:'array'});
+                    let rows=null;
+                    for(const sn of wb.SheetNames){
+                        const r=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:''});
+                        if(r.some(row=>row.some(c=>/componente/i.test(String(c))))) { rows=r; break; }
+                        if(!rows && r.length) rows=r;
+                    }
+                    if(!rows) throw new Error('planilha vazia');
+                    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+                    let hi=-1,ci=1,ni=2,qi=3;
+                    rows.forEach((row,i)=>{
+                        const n=row.map(norm);
+                        const c=n.findIndex(x=>x.includes('componente')||x==='codigo'||x==='sku');
+                        if(c>=0 && hi<0){ hi=i; ci=c;
+                            const nm=n.findIndex(x=>x.includes('texto breve')||x.includes('descricao')||x.includes('nome')); if(nm>=0)ni=nm;
+                            const q=n.findIndex(x=>x.startsWith('qtd')||x.includes('quantidade')); if(q>=0)qi=q;
+                        }
+                    });
+                    let novos=0,atualizados=0,ignorados=0;
+                    rows.slice(hi+1).forEach(row=>{
+                        const sku=String(row[ci]||'').trim().toUpperCase();
+                        const name=String(row[ni]||'').trim();
+                        if(!sku||!name||sku.includes('#REF')||norm(sku).includes('componente')){ignorados++;return;}
+                        let qty=parseFloat(String(row[qi]??'').replace(',','.')); if(isNaN(qty))qty=0;
+                        const ex=parts.find(p=>String(p.sku).toUpperCase()===sku);
+                        if(ex){ ex.name=name; ex.qty=qty; atualizados++; }
+                        else{ parts.push({id:parts.length?Math.max(...parts.map(p=>p.id))+1:1,sku,name,category:'Geral',location:'-',qty,min:0,unit:'UN'}); novos++; }
+                    });
+                    if(!novos&&!atualizados) throw new Error('nenhuma peça encontrada nesse padrão');
+                    saveData(); renderParts(); updatePartsKPIs();
+                    showToast(`Importação concluída: ${novos} novas, ${atualizados} atualizadas.`,'success');
+                }catch(err){ console.error(err); showToast('Erro ao importar: '+err.message,'warning'); }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function exportPartsCSV() {
+            const headers = ["SKU", "Nome", "Categoria", "Localizacao", "Quantidade", "Estoque_Minimo", "Unidade", "Status"];
+            const rows = parts.map(p => [
+                p.sku || '-',
+                `"${(p.name || '').replace(/"/g, '""')}"`,
+                p.category || 'Geral',
+                `"${(p.location || '-').replace(/"/g, '""')}"`,
+                Number(p.qty) || 0,
+                Number(p.min) || 0,
+                p.unit || 'UN',
+                getPartStatus(p) === 'zero' ? 'EM FALTA' : (getPartStatus(p) === 'low' ? 'ESTOQUE BAIXO' : 'OK')
+            ].join(';'));
+
+            const csv = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `banco_de_pecas_${new Date().toISOString().slice(0,10)}.csv`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast("CSV exportado com sucesso!", "success");
+        }
+
+        function restoreDefaultParts() {
+            parts = JSON.parse(JSON.stringify(DEFAULT_PARTS));
+            saveData();
+            renderParts();
+            showToast("Banco de peças restaurado para o padrão.", "info");
+        }
+
+        // ==========================================
+        // LOG DE OCORRÊNCIAS
+        // ==========================================
+        function addLog(start, end, line, material, action, status, duration) {
+            logs.unshift({ start, end, line, material, action, status, duration });
+            if (logs.length > 50) logs.pop();
+            renderLogs();
+        }
+
+        function renderLogs() {
+            const tbody = document.getElementById('log-table-body');
+            tbody.innerHTML = '';
+            if (logs.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="6" class="px-5 py-6 text-center text-slate-500 font-medium">Nenhuma ocorrência registrada.</td></tr>`;
+                return;
+            }
+            logs.forEach(log => {
+                let statusClass = "text-slate-300";
+                if (log.status === 'critical') statusClass = "text-red-400 font-bold";
+                else if (log.status === 'low') statusClass = "text-amber-400 font-semibold";
+                else if (log.status === 'ok') statusClass = "text-emerald-400 font-semibold";
+
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-800/40 transition";
+                tr.innerHTML = `
+                    <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${log.start || log.time || '-'}</td>
+                    <td class="px-5 py-3 font-mono text-slate-400 whitespace-nowrap">${log.end || '-'}</td>
+                    <td class="px-5 py-3 font-bold text-slate-200 whitespace-nowrap">${log.line}</td>
+                    <td class="px-5 py-3 text-slate-300 whitespace-nowrap">${log.material}</td>
+                    <td class="px-5 py-3 ${statusClass} whitespace-nowrap">${log.action}</td>
+                    <td class="px-5 py-3 font-mono text-right text-slate-300 whitespace-nowrap">${log.duration}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function clearLogs() {
+            logs = [];
+            saveData();
+            renderLogs();
+            showToast("Histórico limpo.", "info");
+        }
+
+        // ==========================================
+        // MODAL: NOVA LINHA
+        // ==========================================
+        function openLineModal() {
+            const modal = document.getElementById('add-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('input-line-name').focus();
+        }
+
+        function closeLineModal() {
+            const modal = document.getElementById('add-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            document.getElementById('add-station-form').reset();
+        }
+
+        function handleAddStation(e) {
+            e.preventDefault();
+            const name = document.getElementById('input-line-name').value.trim();
+            const material = document.getElementById('input-material-name')?.value.trim() || '-';
+            const code = document.getElementById('input-material-code')?.value.trim() || '-';
+            const newId = stations.length > 0 ? Math.max(...stations.map(s => s.id)) + 1 : 1;
+            stations.push({ id: newId, name, sector: "", leader: "", notes: "", material, code, status: 'ok', alertStartTime: null, startTimeStr: null });
+            addLog(getCurrentTimeString(), "-", name, `${code} - ${material}`, "Nova linha cadastrada", "info", "-");
+            saveData();
+            renderStations();
+            updateKPIs();
+            closeLineModal();
+            showToast(`${name} adicionada!`, "success");
+        }
+
+        // ==========================================
+        // MODAL: EDITAR / EXCLUIR ESTAÇÃO
+        // ==========================================
+        function openEditStationModal(id) {
+            const station = stations.find(s => s.id === id);
+            if (!station) return;
+            document.getElementById('edit-station-id').value = station.id;
+            document.getElementById('edit-station-name').value = station.name || '';
+            document.getElementById('edit-station-sector').value = station.sector || '';
+            document.getElementById('edit-station-leader').value = station.leader || '';
+            document.getElementById('edit-station-notes').value = station.notes || '';
+            toggleDeleteConfirm(false);
+
+            const modal = document.getElementById('edit-station-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('edit-station-name').focus();
+        }
+
+        function closeEditStationModal() {
+            const modal = document.getElementById('edit-station-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+            toggleDeleteConfirm(false);
+        }
+
+        function toggleDeleteConfirm(show) {
+            const confirmBox = document.getElementById('edit-station-delete-confirm');
+            const triggerBtn = document.getElementById('btn-trigger-delete-station');
+            if (show) {
+                confirmBox.classList.remove('hidden');
+                triggerBtn.classList.add('hidden');
+            } else {
+                confirmBox.classList.add('hidden');
+                triggerBtn.classList.remove('hidden');
+            }
+        }
+
+        function handleSaveEditStation(e) {
+            e.preventDefault();
+            const id = Number(document.getElementById('edit-station-id').value);
+            const station = stations.find(s => s.id === id);
+            if (!station) return;
+
+            const oldName = station.name;
+            station.name = document.getElementById('edit-station-name').value.trim();
+            station.sector = document.getElementById('edit-station-sector').value.trim();
+            station.leader = document.getElementById('edit-station-leader').value.trim();
+            station.notes = document.getElementById('edit-station-notes').value.trim();
+
+            addLog(getCurrentTimeString(), "-", station.name, `${station.code || '-'} - ${station.material}`, `Estação editada${oldName !== station.name ? ` (antes: ${oldName})` : ''}`, "info", "-");
+            saveData();
+            renderStations();
+            updateKPIs();
+            checkAlarmState();
+            closeEditStationModal();
+            showToast(`${station.name} atualizada com sucesso!`, "success");
+        }
+
+        function confirmDeleteStation() {
+            const id = Number(document.getElementById('edit-station-id').value);
+            const station = stations.find(s => s.id === id);
+            if (!station) return;
+
+            stations = stations.filter(s => s.id !== id);
+            addLog(getCurrentTimeString(), "-", station.name, `${station.code || '-'} - ${station.material}`, "Estação excluída", "info", "-");
+            saveData();
+            renderStations();
+            updateKPIs();
+            checkAlarmState();
+            closeEditStationModal();
+            showToast(`Estação "${station.name}" removida.`, "info");
+        }
+
+        // ==========================================
+        // TELA CHEIA E TOAST
+        // ==========================================
+        function toggleFullScreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(err => showToast(`Erro: ${err.message}`, "warning"));
+            } else {
+                document.exitFullscreen();
+            }
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            let bg = "bg-slate-800 border-slate-600 text-white";
+            if (type === 'success') bg = "bg-emerald-900/95 border-emerald-500 text-emerald-100";
+            if (type === 'warning') bg = "bg-amber-900/95 border-amber-500 text-amber-100";
+            toast.className = `px-4 py-3 rounded-xl border shadow-2xl font-semibold text-sm transition-all duration-300 transform translate-y-2 opacity-0 ${bg}`;
+            toast.textContent = message;
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('translate-y-2', 'opacity-0'));
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+    </script>
+</body>
+</html>
