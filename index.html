@@ -74,6 +74,11 @@
     </style>
 </head>
 <body class="min-h-screen flex flex-col font-sans select-none">
+    <div id="firebase-loading" class="fixed inset-0 z-[999] bg-[#090d16] flex flex-col items-center justify-center gap-4 text-center px-6">
+      <div class="w-14 h-14 rounded-full border-4 border-slate-700 border-t-emerald-400 animate-spin"></div>
+      <div class="text-xl font-extrabold tracking-wide">CARREGANDO DO FIREBASE...</div>
+      <div id="firebase-loading-text" class="text-slate-400 text-sm">Aguardando os dados. Nada é carregado do computador.</div>
+    </div>
 
     <!-- Banner de Alerta Crítico (Oculto quando não há falta de material) -->
     <div id="critical-banner" class="hidden w-full critical-banner-glow border-b-4 border-red-500 px-4 py-3 z-50 transition-all">
@@ -535,9 +540,6 @@
     <!-- LÓGICA JAVASCRIPT COMPLETA                            -->
     <!-- ===================================================== -->
     <script>
-        const STORAGE_PARTS_KEY = 'andon_parts_db_v1';
-        const STORAGE_STATIONS_KEY = 'andon_stations_db_v1';
-        const STORAGE_LOGS_KEY = 'andon_logs_db_v1';
 
         // Dados iniciais realistas de fábrica
         const DEFAULT_PARTS = [
@@ -594,40 +596,48 @@
         function setSyncBadge(txt,cls){ const b=document.getElementById('sync-badge'); if(b){ b.textContent=txt; b.className='ml-2 px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-bold '+cls; } }
         const toArray=v=> Array.isArray(v)?v:(v?Object.values(v):[]);
 
+        // 100% FIREBASE: sem dados locais, sem dados padrao na tela.
+        let lastRemote = { parts:null, stations:null, logs:null };
+        let pendingSave = false;
+        const clone = v => JSON.parse(JSON.stringify(v ?? []));
+        const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+        function hideLoading(){ const el=document.getElementById('firebase-loading'); if(el) el.remove(); }
         function loadData() {
-            // fallback local enquanto Firebase não responde
-            try{ parts=JSON.parse(localStorage.getItem(STORAGE_PARTS_KEY))||JSON.parse(JSON.stringify(DEFAULT_PARTS)); }catch{ parts=JSON.parse(JSON.stringify(DEFAULT_PARTS)); }
-            try{ stations=JSON.parse(localStorage.getItem(STORAGE_STATIONS_KEY))||JSON.parse(JSON.stringify(DEFAULT_STATIONS)); }catch{ stations=JSON.parse(JSON.stringify(DEFAULT_STATIONS)); }
-            try{ logs=JSON.parse(localStorage.getItem(STORAGE_LOGS_KEY))||[]; }catch{ logs=[]; }
-            if(!dbRef){ setSyncBadge('● Offline (local)','text-red-400'); return; }
+            parts=[]; stations=[]; logs=[];
+            if(!dbRef){ setSyncBadge('● Erro Firebase','text-red-400'); const lt=document.getElementById('firebase-loading-text'); if(lt) lt.textContent='Nao foi possivel iniciar o Firebase. Verifique a internet e recarregue.'; return; }
             dbRef.on('value', snap=>{
                 const data=snap.val();
-                if(!data){ firebaseReady=true; setSyncBadge('● Sincronizado','text-emerald-400'); saveData(true); return; }
+                if(!data){
+                    dbRef.transaction(cur=>{ if(cur) return cur; return { parts:clone(DEFAULT_PARTS), stations:clone(DEFAULT_STATIONS), logs:[], initialized:true, updatedAt:Date.now() }; }).catch(err=>console.error(err));
+                    return;
+                }
                 applyingRemote=true;
-                parts=toArray(data.parts); stations=toArray(data.stations); logs=toArray(data.logs);
-                localStorage.setItem(STORAGE_PARTS_KEY,JSON.stringify(parts));
-                localStorage.setItem(STORAGE_STATIONS_KEY,JSON.stringify(stations));
-                localStorage.setItem(STORAGE_LOGS_KEY,JSON.stringify(logs));
+                if(data.parts!==undefined && data.parts!==null) parts=toArray(data.parts);
+                if(data.stations!==undefined && data.stations!==null) stations=toArray(data.stations);
+                if(data.logs!==undefined && data.logs!==null) logs=toArray(data.logs);
+                else if(firebaseReady===false) logs=[];
+                lastRemote={ parts:clone(parts), stations:clone(stations), logs:clone(logs) };
+                const firstLoad=!firebaseReady;
                 firebaseReady=true; applyingRemote=false;
-                setSyncBadge('● Sincronizado','text-emerald-400');
-                renderAll();
-            }, err=>{ console.error(err); setSyncBadge('● Erro Firebase: '+err.code,'text-red-400'); showToast('Firebase: '+err.message+' Verifique as regras do Realtime Database.','warning'); });
+                setSyncBadge('● Sincronizado (Firebase)','text-emerald-400');
+                hideLoading(); renderAll();
+                if(firstLoad && pendingSave){ pendingSave=false; saveData(); }
+            }, err=>{ console.error(err); setSyncBadge('● Erro Firebase: '+err.code,'text-red-400'); const lt=document.getElementById('firebase-loading-text'); if(lt) lt.textContent='Erro ao ler o Firebase: '+err.message+' - verifique as regras do Realtime Database.'; });
         }
-
         function saveData(force=false) {
-            try{
-                localStorage.setItem(STORAGE_PARTS_KEY, JSON.stringify(parts));
-                localStorage.setItem(STORAGE_STATIONS_KEY, JSON.stringify(stations));
-                localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(logs));
-            }catch(e){}
-            if(!dbRef || applyingRemote || (!firebaseReady && !force)) return;
+            if(applyingRemote || !dbRef) return;
+            if(!firebaseReady){ pendingSave=true; return; }
             clearTimeout(saveTimer);
             saveTimer=setTimeout(()=>{
-                setSyncBadge('● Salvando...','text-amber-300');
-                dbRef.set({parts,stations,logs,updatedAt:Date.now()})
-                  .then(()=>setSyncBadge('● Sincronizado','text-emerald-400'))
-                  .catch(err=>{ console.error(err); setSyncBadge('● Erro ao salvar: '+err.code,'text-red-400'); showToast('Erro ao salvar no Firebase: '+err.message,'warning'); });
-            },300);
+                const payload={};
+                if(force || !same(parts,lastRemote.parts)) payload.parts=clone(parts);
+                if(force || !same(stations,lastRemote.stations)) payload.stations=clone(stations);
+                if(force || !same(logs,lastRemote.logs)) payload.logs=clone(logs);
+                if(!Object.keys(payload).length) return;
+                payload.updatedAt=Date.now();
+                setSyncBadge('● Salvando no Firebase...','text-amber-300');
+                dbRef.update(payload).then(()=>setSyncBadge('● Sincronizado (Firebase)','text-emerald-400')).catch(err=>{ console.error(err); setSyncBadge('● Erro ao salvar: '+err.code,'text-red-400'); showToast('Erro ao salvar no Firebase: '+err.message,'warning'); });
+            },250);
         }
 
         // ==========================================
@@ -638,7 +648,6 @@
             updateClock();
             setInterval(updateClock, 1000);
             setInterval(updateTimersAndDisplay, 1000);
-            renderAll();
         };
 
         function renderAll() {
